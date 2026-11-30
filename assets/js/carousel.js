@@ -44,10 +44,17 @@
       originals.forEach(function (slide) {
         var clone = slide.cloneNode(true);
         clone.setAttribute("aria-hidden", "true"); // don't repeat for screen readers
-        // Clones are shown as the loop advances — load them eagerly (they hit
-        // the same cached URLs as the originals) to avoid a blank on the lap.
+        // Clones sit deep in the loop, so let them load lazily as they approach
+        // rather than all at once up front. They point at the same URLs as the
+        // originals, so by the time a clone scrolls in its image is already
+        // cached — no blank slide. Force lazy here (and drop any fetchpriority)
+        // so a clone never inherits the first slide's eager/high-priority hints,
+        // which belong only to the one real LCP image.
         var imgs = clone.querySelectorAll("img");
-        for (var i = 0; i < imgs.length; i++) imgs[i].loading = "eager";
+        for (var i = 0; i < imgs.length; i++) {
+          imgs[i].loading = "lazy";
+          imgs[i].removeAttribute("fetchpriority");
+        }
         // Cloned case-study links must stay out of the tab order, or keyboard
         // users would hit the same link once per clone set.
         var links = clone.querySelectorAll("a");
