@@ -1,131 +1,239 @@
 /* ==========================================================================
-   Continuous, seamless image carousels.
+   Continuous, seamless image carousels — swipeable and draggable everywhere.
 
-   Each project's image row (a `.carousel`) scrolls slowly and continuously
-   through all its images and loops forever with no visible seam.
+   Each project's image row (a `.carousel`) drifts slowly and loops forever
+   with no visible seam. It is ALSO a real native horizontal scroller, so:
+     - touch devices swipe it, trackpads two-finger scroll it (native),
+     - a mouse click-and-drags it (grab / grabbing),
+   and the auto-scroll steps aside while the user is interacting, resuming a
+   couple of seconds after they stop — from wherever they left it, no jump.
 
-   How the seamless loop works:
-   - We append clone "sets" of the images after the originals.
-   - We advance scrollLeft a little each frame.
-   - The moment we've scrolled exactly one set's width, we subtract that same
-     width from scrollLeft. Because the following set is pixel-identical, that
-     jump is invisible — so it reads as one uninterrupted lap, over and over.
+   How the seamless loop works (both directions):
+   - We clone the slides into identical "sets" and place a set BEFORE the
+     originals and enough sets AFTER, then park the scroll one set in.
+   - Auto-scroll nudges scrollLeft forward a little each frame; the user can
+     scroll or drag it either way.
+   - Whenever the position leaves the middle set's band we shift it by exactly
+     one set width. The neighbouring set is pixel-identical, so the jump is
+     invisible — an uninterrupted lap forwards OR backwards.
 
-   Behaviour:
-   - Auto-scrolls by default (slow, ambient).
-   - Pauses completely while the user is actively pressing/holding (mouse or
-     touch, via pointer events); resumes the instant they release.
-   - Fully disabled under prefers-reduced-motion — the row is then just a
-     normal, user-scrollable strip.
+   Reduced motion: no auto-scroll and no cloning (it stays a finite row), but
+   it's still a native scroller and still mouse-draggable — so with the
+   scrollbar hidden, every input can still move it.
    ========================================================================== */
 
 (function () {
   "use strict";
 
-  var SPEED = 40; // pixels per second — slow and ambient, not a slideshow
+  var SPEED = 40;          // px/sec auto-scroll — slow and ambient
+  var RESUME_DELAY = 2000; // ms of stillness before auto-scroll resumes
+  var DRAG_THRESHOLD = 5;  // px of movement that turns a click into a drag
+  var USER_EPSILON = 1.5;  // scroll delta (px) above our own writes = the user
 
-  // Respect reduced motion: no auto-scroll at all. The CSS leaves the row as
-  // a normal horizontally-scrollable strip the user controls themselves.
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var carousels = document.querySelectorAll(".carousel");
-
-  carousels.forEach(function (carousel) {
+  document.querySelectorAll(".carousel").forEach(function (carousel) {
     var originals = Array.prototype.slice.call(carousel.children);
     var setCount = originals.length;
     if (setCount < 2) return; // nothing meaningful to loop
 
-    // Take over scrolling. Hiding native overflow stops manual scrolling from
-    // fighting the animation; scrollLeft is still settable programmatically.
-    carousel.style.overflowX = "hidden";
+    // The browser must never ghost-drag an image or link while the mouse drags.
+    carousel.querySelectorAll("img, a").forEach(function (el) {
+      el.setAttribute("draggable", "false");
+    });
 
-    // Append one more copy of every slide (a "set") to the end of the row.
-    function appendCloneSet() {
-      originals.forEach(function (slide) {
+    // ---- Clones -------------------------------------------------------------
+    // One identical "set" of decorative duplicates: hidden from assistive tech,
+    // kept out of the tab order, loaded lazily (they share the originals' URLs).
+    function makeSet() {
+      return originals.map(function (slide) {
         var clone = slide.cloneNode(true);
-        clone.setAttribute("aria-hidden", "true"); // don't repeat for screen readers
-        // Clones sit deep in the loop, so let them load lazily as they approach
-        // rather than all at once up front. They point at the same URLs as the
-        // originals, so by the time a clone scrolls in its image is already
-        // cached — no blank slide. Force lazy here (and drop any fetchpriority)
-        // so a clone never inherits the first slide's eager/high-priority hints,
-        // which belong only to the one real LCP image.
-        var imgs = clone.querySelectorAll("img");
-        for (var i = 0; i < imgs.length; i++) {
-          imgs[i].loading = "lazy";
-          imgs[i].removeAttribute("fetchpriority");
-        }
-        // Cloned case-study links must stay out of the tab order, or keyboard
-        // users would hit the same link once per clone set.
-        var links = clone.querySelectorAll("a");
-        for (var j = 0; j < links.length; j++) links[j].tabIndex = -1;
-        carousel.appendChild(clone);
+        clone.setAttribute("aria-hidden", "true");
+        clone.querySelectorAll("img").forEach(function (img) {
+          img.loading = "lazy";
+          img.removeAttribute("fetchpriority");
+          img.setAttribute("draggable", "false");
+        });
+        clone.querySelectorAll("a").forEach(function (a) { a.tabIndex = -1; });
+        return clone;
       });
     }
-
-    // The seamless loop distance = left offset of the first cloned slide.
-    // Using the clone's offset means the gap between sets is included, so the
-    // maths stays exact whatever the flex gap is.
-    function loopDistance() {
-      return carousel.children[setCount].offsetLeft;
+    function appendSet() { makeSet().forEach(function (n) { carousel.appendChild(n); }); }
+    function prependSet() {
+      var first = carousel.firstChild;
+      makeSet().forEach(function (n) { carousel.insertBefore(n, first); });
     }
 
-    // Guarantee there's always at least a full set of images beyond the
-    // viewport to scroll into, so a lap never runs out of content mid-way
-    // (matters when a project has few images on a wide screen).
-    function fill() {
-      appendCloneSet();
-      while (carousel.scrollWidth < loopDistance() + carousel.clientWidth + 8) {
-        appendCloneSet();
-      }
+    // ---- Position bookkeeping ----------------------------------------------
+    // programmaticLeft = the scroll position WE last set. The scroll handler
+    // compares against it to tell our own movement (auto-scroll, wrap, drag)
+    // from a user's swipe / trackpad / momentum.
+    var programmaticLeft = carousel.scrollLeft;
+    function setLeft(v) {
+      carousel.scrollLeft = v;
+      programmaticLeft = carousel.scrollLeft;
     }
-    fill();
 
-    var loopWidth = loopDistance();
-    var paused = false;
+    var looping = false; // becomes true once the clone sets + band exist
+    var setWidth = 0, BAND_LO = 0, BAND_HI = 0;
+
+    // Keep the position inside the middle set's band by shifting whole sets —
+    // invisible because neighbouring sets are identical. Runs for every scroll,
+    // whatever caused it (auto-scroll, drag, swipe, iOS momentum).
+    function wrap() {
+      if (!looping) return;
+      var sl = carousel.scrollLeft;
+      if (sl >= BAND_HI) setLeft(sl - setWidth);
+      else if (sl < BAND_LO) setLeft(sl + setWidth);
+    }
+
+    // Build the loop (skipped under reduced motion). Measure one set's width
+    // from the first two sets, fill forward past the viewport, add one set in
+    // front to scroll back into, then park one set in.
+    function buildLoop() {
+      appendSet();
+      setWidth = carousel.children[setCount].offsetLeft - carousel.children[0].offsetLeft;
+      while (carousel.scrollWidth < setWidth * 2 + carousel.clientWidth + 8) appendSet();
+      prependSet();
+      BAND_LO = setWidth;
+      BAND_HI = setWidth * 2;
+      looping = true;
+      setLeft(BAND_LO);
+    }
+    if (!reduce) buildLoop();
+
+    // ---- Auto-scroll --------------------------------------------------------
+    var paused = reduce; // under reduced motion it simply never advances
+    var resumeTimer = null;
     var lastTime = null;
-    var rafId;
+    var rafId = null;
+
+    function pause() {
+      paused = true;
+      if (resumeTimer) { window.clearTimeout(resumeTimer); resumeTimer = null; }
+    }
+    function scheduleResume() {
+      if (reduce) return;
+      if (resumeTimer) window.clearTimeout(resumeTimer);
+      resumeTimer = window.setTimeout(function () {
+        resumeTimer = null;
+        lastTime = null; // don't count the idle seconds as elapsed → no jump
+        paused = false;
+      }, RESUME_DELAY);
+    }
 
     function tick(now) {
       if (lastTime === null) lastTime = now;
       var dt = (now - lastTime) / 1000;
-      lastTime = now; // advance every frame, so resuming never jumps
-
+      lastTime = now;
       if (!paused) {
-        carousel.scrollLeft += SPEED * dt;
-        if (carousel.scrollLeft >= loopWidth) {
-          carousel.scrollLeft -= loopWidth; // seamless wrap
-        }
+        setLeft(carousel.scrollLeft + SPEED * dt);
+        wrap();
       }
       rafId = window.requestAnimationFrame(tick);
     }
-    rafId = window.requestAnimationFrame(tick);
+    if (!reduce) rafId = window.requestAnimationFrame(tick);
 
-    // Pause while actively pressing/holding; resume on release. Pointer events
-    // cover both click-and-hold (mouse) and tap-and-hold (touch). We listen
-    // for release on window so a release outside the element still resumes.
-    carousel.addEventListener("pointerdown", function () { paused = true; });
-    window.addEventListener("pointerup", function () { paused = false; });
-    window.addEventListener("pointercancel", function () { paused = false; });
+    // ---- Native scroll: seamless wrap + spot user-driven movement -----------
+    carousel.addEventListener("scroll", function () {
+      // Moved further than our own last write ⇒ the user did it (touch swipe,
+      // trackpad, momentum). Pause and arm the resume timer.
+      if (Math.abs(carousel.scrollLeft - programmaticLeft) > USER_EPSILON) {
+        pause();
+        scheduleResume();
+      }
+      wrap();
+    }, { passive: true });
 
-    // Keep the loop distance correct across layout changes (e.g. crossing the
-    // mobile breakpoint, where tile width switches to 84vw).
-    var resizeTimer;
-    window.addEventListener("resize", function () {
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(function () {
-        while (carousel.scrollWidth < loopDistance() + carousel.clientWidth + 8) {
-          appendCloneSet();
-        }
-        loopWidth = loopDistance();
-        if (carousel.scrollLeft >= loopWidth) {
-          carousel.scrollLeft = carousel.scrollLeft % loopWidth;
-        }
-      }, 150);
+    // ---- Mouse click-and-drag ----------------------------------------------
+    // Touch and pen use native scrolling; only the mouse needs manual dragging.
+    var dragging = false;
+    var captured = false;
+    var pointerId = null;
+    var lastX = 0;
+    var movedPx = 0;
+    var suppressClick = false;
+
+    carousel.addEventListener("pointerdown", function (e) {
+      pause();                 // any press pauses — mouse or touch
+      suppressClick = false;   // fresh gesture, clear any stale state
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      dragging = true;
+      captured = false;
+      pointerId = e.pointerId;
+      movedPx = 0;
+      lastX = e.clientX;
+      carousel.setAttribute("data-grabbing", "true");
+      // No preventDefault and no pointer capture yet: capturing on a plain
+      // press would retarget the follow-up click away from the link, and
+      // preventDefault would swallow it. Text selection and native image/link
+      // dragging are blocked by CSS (user-select / -webkit-user-drag) and
+      // draggable="false" instead.
     });
 
+    carousel.addEventListener("pointermove", function (e) {
+      if (!dragging) return;
+      var dx = e.clientX - lastX;
+      lastX = e.clientX;
+      movedPx += Math.abs(dx);
+      setLeft(carousel.scrollLeft - dx); // relative, so a wrap mid-drag is fine
+      wrap();
+      // Capture only once this is genuinely a drag, so a plain click is never
+      // captured (and so keeps reaching the link). Once captured, tracking
+      // continues even if the pointer leaves the row.
+      if (!captured && movedPx > DRAG_THRESHOLD) {
+        captured = true;
+        carousel.setPointerCapture(pointerId);
+      }
+    });
+
+    function endDrag() {
+      if (dragging) {
+        dragging = false;
+        carousel.removeAttribute("data-grabbing");
+        if (captured && carousel.hasPointerCapture && carousel.hasPointerCapture(pointerId)) {
+          carousel.releasePointerCapture(pointerId);
+        }
+        captured = false;
+        // A real drag must not also open the link it happened to end on.
+        if (movedPx > DRAG_THRESHOLD) suppressClick = true;
+      }
+      scheduleResume();
+    }
+    carousel.addEventListener("pointerup", endDrag);
+    carousel.addEventListener("pointercancel", endDrag);
+
+    // Swallow the click that follows a drag (capture phase, so we beat the
+    // link). A plain tap/click never sets the flag, so it opens the case study.
+    carousel.addEventListener("click", function (e) {
+      if (suppressClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        suppressClick = false;
+      }
+    }, true);
+
+    // ---- Keep the loop correct across layout changes ------------------------
+    // Crossing the mobile breakpoint changes the tile width, so the set width
+    // and band move. Re-measure, top up the clones, and fold the position back
+    // into the band (a tiny jump on resize is fine).
+    if (!reduce) {
+      var resizeTimer;
+      window.addEventListener("resize", function () {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(function () {
+          setWidth = carousel.children[setCount].offsetLeft - carousel.children[0].offsetLeft;
+          BAND_LO = setWidth;
+          BAND_HI = setWidth * 2;
+          while (carousel.scrollWidth < setWidth * 2 + carousel.clientWidth + 8) appendSet();
+          var sl = carousel.scrollLeft;
+          setLeft(BAND_LO + (((sl - BAND_LO) % setWidth) + setWidth) % setWidth);
+        }, 150);
+      });
+    }
+
     window.addEventListener("pagehide", function () {
-      window.cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
     });
   });
 })();

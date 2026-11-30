@@ -767,21 +767,33 @@ h3 { font-size: var(--size-h3); }
 
 /* --------------------------------------------------------------------------
    9. Carousel — ambient, auto-advancing, images shown uncropped
-      Horizontally scroll-snapping row: ~1 image on mobile, up to 3 on wide
-      screens. JS advances it slowly; CSS keeps it usable without JS too.
+      Horizontally scrollable row: ~1 image on mobile, up to 3 on wide screens.
+      JS advances it slowly AND makes it swipe/drag on every device; CSS keeps
+      it a usable native scroller without JS too. No scroll-snap — snapping
+      would fight both the slow auto-scroll and a free swipe.
    -------------------------------------------------------------------------- */
 .carousel {
   display: flex;
   gap: var(--space-sm);
-  overflow-x: auto;                      /* reduced-motion / no-JS fallback: scrollable */
+  overflow-x: scroll;                    /* native horizontal scroll: touch, trackpad, drag */
+  overscroll-behavior-x: contain;        /* a horizontal swipe can't trigger back-nav or page chaining */
   scrollbar-width: none;                 /* Firefox: hide scrollbar */
   -ms-overflow-style: none;
-  touch-action: pan-y;                   /* let vertical page scroll pass through */
+  /* pan-x pan-y: a horizontal swipe scrolls the carousel natively, and a
+     vertical swipe is allowed too — the row has no vertical overflow, so that
+     gesture chains up and scrolls the page. (pan-x alone also lets the page
+     scroll; naming both axes makes the vertical pass-through explicit.) */
+  touch-action: pan-x pan-y;
+  cursor: grab;                          /* mouse: affords click-and-drag */
+  -webkit-user-select: none;             /* no text selection while dragging */
+  user-select: none;
 }
+.carousel[data-grabbing="true"] { cursor: grabbing; }
 .carousel::-webkit-scrollbar { display: none; }  /* WebKit: hide scrollbar */
 
-/* Don't ghost-drag or select the images when pressing/holding to pause. */
-.carousel img { -webkit-user-drag: none; user-select: none; }
+/* Don't ghost-drag the images or links while click-dragging the row. */
+.carousel img,
+.carousel a { -webkit-user-drag: none; }
 
 /* Fixed 440 x 440 square image tiles. On viewports too narrow for 440px
    they scale down to fit (staying square). carousel.js scrolls the row
