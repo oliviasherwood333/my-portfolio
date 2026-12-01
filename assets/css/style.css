@@ -861,7 +861,7 @@ a.carousel__frame { text-decoration: none; }
    smaller screens instead of hard-capping identically everywhere. */
 .page-case {
   --cs-measure: clamp(600px, 55vw, 900px);
-  --cs-content: 64rem;   /* the case study's centred reading column */
+  --cs-content: 64rem;   /* impact-stats block width — kept grouped, not full-bleed */
 }
 
 .cs-back {
@@ -877,9 +877,9 @@ a.carousel__frame { text-decoration: none; }
 
 .cs-title { margin-top: var(--space-md); }
 
-/* The opening eyebrow + title keep the older fluid measure. The body sections
-   below use --cs-content instead (a single centred reading column), and the
-   hero / full-bleed figures / image grids run wider still. */
+/* The opening eyebrow + title cap at the older fluid measure, left-aligned to
+   the container edge. Body copy below caps tighter (42rem); the title split,
+   image grids and full-bleed figures each use their own wider width. */
 .page-case .eyebrow,
 .cs-title { max-width: var(--cs-measure); }
 
@@ -903,11 +903,10 @@ a.carousel__frame { text-decoration: none; }
     align-items: start;
   }
 }
-/* Centre the whole title block and align it to the same column as the body
-   below (--cs-content), so the title, copy and imagery all share one edge
-   instead of the title sprawling wider. The split's two columns still divide
-   that width 2:3. */
-.page-case main > .section--tight > .container { max-width: var(--cs-content); }
+/* The title block sits in the shared site container (--max-width), so its left
+   edge lines up with the nav logo and the homepage. The split inside keeps its
+   own 78rem reading width, left-aligned to that edge. */
+.page-case main > .section--tight > .container { max-width: var(--max-width); }
 /* Inside the split the columns set the width and the tops align, so drop the
    single-column title margin and intro measure/offset. */
 .cs-titlesplit .cs-title { margin-top: 0; max-width: none; }
@@ -934,7 +933,7 @@ a.carousel__frame { text-decoration: none; }
    natural ratio — full width, height from the image — so nothing important is
    sliced off, and let srcset serve the right file size per screen. */
 .cs-hero--natural { height: auto; }
-.cs-hero--natural img { height: auto; background: var(--panel); }
+.cs-hero--natural img { height: auto; background: var(--bg); }
 
 /* Full-width supporting image: also edge-to-edge, but never cropped — it keeps
    its natural ratio and the band sizes to the image. Used for the second image
@@ -944,7 +943,7 @@ a.carousel__frame { text-decoration: none; }
   width: 100%;
   height: auto;
   display: block;
-  background: var(--panel);
+  background: var(--bg);
 }
 
 /* Short intro directly under the title — one line, lighter than the H1. */
@@ -1001,15 +1000,14 @@ a.carousel__frame { text-decoration: none; }
 
 .cs-section { padding-block: var(--space-xl); }
 
-/* The body reads as one centred column at a comfortable width — copy, headings
-   AND the two-up image grids share it — instead of copy pinned left with a
-   permanently empty right half. The hero and full-bleed figures sit outside
-   .container, so they still run edge to edge. */
-.page-case .cs-section > .container { max-width: var(--cs-content); }
+/* Body sections sit in the shared site container (--max-width), so headings,
+   copy and image grids all start on the same left edge as the nav and the
+   homepage. Running text is capped narrower just below; image grids fill it. */
+.page-case .cs-section > .container { max-width: var(--max-width); }
 
 /* Running text sits at a tighter measure than the media around it: headings and
-   body copy cap at 42rem for comfortable line lengths, while the full-bleed
-   figures and image grids keep the full --cs-content width. */
+   body copy cap at 42rem for comfortable line lengths (left-aligned to the
+   container edge), while image grids and full-bleed figures use the full width. */
 .cs-section h2,
 .cs-prose { max-width: 42rem; }
 
@@ -1034,7 +1032,7 @@ a.carousel__frame { text-decoration: none; }
 .cs-figure img {
   width: 100%;
   height: auto;
-  background: var(--panel);
+  background: var(--bg);   /* match the page, so transparent screenshots show no tinted box */
 }
 .cs-figure figcaption {
   margin-top: var(--space-sm);
@@ -1052,8 +1050,8 @@ a.carousel__frame { text-decoration: none; }
    aligned to it, so only the image runs edge to edge, never the caption. */
 .cs-figure--bleed { margin-inline: 0; }
 .cs-figure--bleed figcaption {
-  /* Pull the caption back to the same centred reading column as the body copy. */
-  margin-inline-start: max(var(--gutter), calc((100% - var(--cs-content)) / 2 + var(--gutter)));
+  /* Pull the caption in to line up with the shared container's left edge. */
+  margin-inline-start: max(var(--gutter), calc((100% - var(--max-width)) / 2 + var(--gutter)));
   margin-inline-end: var(--gutter);
 }
 
@@ -1103,6 +1101,7 @@ a.carousel__frame { text-decoration: none; }
    min-width: 64rem rule below. */
 .cs-stats {
   margin-top: var(--space-xl);
+  max-width: var(--cs-content);        /* keep the three numbers grouped, not sprawled across the full width */
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--space-lg);
@@ -1134,6 +1133,7 @@ a.carousel__frame { text-decoration: none; }
 /* The fourth impact point has no numeral — give it its own emphasis. */
 .cs-stats-note {
   margin-top: var(--space-xl);
+  max-width: var(--cs-content);        /* match the stats block width above it (incl. its top border) */
   padding-top: var(--space-lg);
   border-top: 1px solid var(--line);
   font-weight: 700;
